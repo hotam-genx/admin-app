@@ -37,7 +37,30 @@ async function callExternalApi(payload, log) {
         logger.info(`URL: ${url}, payload: ${JSON.stringify(payload)}, response: ${JSON.stringify(resp.data)}`)
         return resp.data;
     } catch (err) {
-        return { ResMsg: err.message };
+        if (
+            err.code === "ECONNABORTED" ||
+            err.code === "ETIMEDOUT"
+        ) {
+            logger.error(
+                `RMS API TIMEOUT | DISCOM: ${discom} | URL: ${url} | AccountId: ${log.accountId}`
+            );
+
+            return {
+                ResMsg: "RMS API timeout",
+                timeout: true,
+                retry: true
+            };
+        }
+
+        logger.error(
+            `RMS API ERROR | DISCOM: ${discom} | AccountId: ${log.accountId} | Error: ${err.message}`
+        );
+
+        return {
+            ResMsg: err.message,
+            timeout: false
+        };
+        // return { ResMsg: err.message };
     }
 }
 

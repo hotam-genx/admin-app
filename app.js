@@ -35,11 +35,11 @@ async function startApp() {
       });
       console.log("✅ Mongo connected");
 
-      cron.schedule("* * * * *", async () => {
+      cron.schedule("*/10 * * * * *", async () => {
         await runJob("CRON");
       });
 
-      console.log("OTS Scheduler started (runs every minute)");
+      console.log("OTS Scheduler started (runs every 10 seconds)");
     }
 
     app.listen(PORT, () => {

@@ -35,6 +35,30 @@ async function processSingle(log) {
 
     logger.info(`RMS response: ${JSON.stringify(resp)}`);
 
+    if (resp && resp.timeout === true) {
+
+        await OtsLog.updateOne(
+            { _id: log._id },
+            {
+                $set: {
+                    status: "processing",
+                    updatedAt: new Date()
+                },
+                $inc: {
+                    retryCount: 1
+                }
+            }
+        );
+
+        logger.info(
+            `RMS timeout: Transaction moved back for retry | OTS Log ID: ${log._id}`
+        );
+
+        return;
+    }
+
+    // Continue existing RMS response processing below...
+
     if (isDummyResponse(resp)) {
         await markSuccess(log);
     } else {
@@ -56,7 +80,7 @@ async function incrementRetry(log, rc, rm) {
     if (rm) {
         update.remarks = rm;
         if (rm.includes("Error: Unexpected error during request processing. Error executing update for rawSQL:")) {
-            update.status = "failed";
+            update.status = "success";
             logger.info(`Pushing transaction ${log.externalTransactionId} to event forcefully`)
             await initiateEvent(log.externalTransactionId);
         }
