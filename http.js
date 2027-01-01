@@ -1,13 +1,13 @@
+
 const axios = require("axios");
 const qs = require("querystring");
 
 let cachedToken = null;
-let tokenExpiryTime = 0; // epoch ms
+let tokenExpiryTime = 0;
 
 async function getAccessToken(forceRefresh = false) {
     const now = Date.now();
 
-    // ✅ Reuse token if valid
     if (!forceRefresh && cachedToken && now < tokenExpiryTime) {
         return cachedToken;
     }
@@ -27,94 +27,117 @@ async function getAccessToken(forceRefresh = false) {
 
         const { access_token, expires_in } = response.data;
 
+        if (!access_token) {
+            throw new Error("Access token missing");
+        }
+
         cachedToken = access_token;
+        tokenExpiryTime = Date.now() +
+            Math.max((Number(expires_in) || 60) - 60, 0) * 1000;
 
-        // subtract 60s buffer to avoid edge expiry
-        tokenExpiryTime = now + (expires_in - 60) * 1000;
-
-        console.log("🔐 New access token generated");
+        console.log("New access token generated");
 
         return cachedToken;
 
     } catch (err) {
-        console.error("❌ Token API failed:", err.response.data || err.message);
+        console.error("TOKEN API FAILED:", {
+            message: err.message,
+            code: err.code,
+            status: err.response ? err.response.status : null,
+            response: err.response ? err.response.data : null
+        });
+
         throw err;
     }
 }
+
 async function triggerEvent(eventId) {
+
     const url = `${process.env.TRANSACTION_URL}/${eventId}/trigger`;
 
+    const requestConfig = token => ({
+        params: {
+            scheme: "EPSREG",
+            sourceType: "RAPDRP"
+        },
+        headers: {
+            Authorization: `Bearer ${token}`
+        },
+        timeout: 60000
+    });
+
     try {
-        // ✅ Get valid token (cached or fresh)
-        const token = await getAccessToken();
+        let token = await getAccessToken();
 
-        const response = await axios.post(
-            url,
-            null,
-            {
-                params: {
-                    scheme: "EPSREG",
-                    sourceType: "RAPDRP"
-                },
-                headers: {
-                    Authorization: `Bearer ${token}`
-                },
-                timeout: 60000
+        let response;
+
+        try {
+            response = await axios.post(
+                url,
+                null,
+                requestConfig(token)
+            );
+
+        } catch (error) {
+
+            if (error.response && error.response.status === 401) {
+
+                console.warn("Token expired. Refreshing token...");
+
+                token = await getAccessToken(true);
+
+                response = await axios.post(
+                    url,
+                    null,
+                    requestConfig(token)
+                );
+
+            } else {
+                throw error;
             }
-        );
+        }
 
-        console.log("✅ Event triggered:", response.data);
-        // return response.data;
+        console.log("EVENT TRIGGER SUCCESS:", {
+            eventId,
+            status: response.status,
+            response: response.data
+        });
+
         return {
             success: true,
-            status: response.status,     // 200
+            status: response.status,
             message: response.data
         };
 
     } catch (error) {
 
-        // 🔁 Retry once if token expired
-        if (error.response.status === 401) {
-            console.warn("🔄 Token expired, regenerating...");
+        const status = error.response
+            ? error.response.status
+            : (error.code === "ECONNABORTED" ||
+               error.code === "ETIMEDOUT" ? 408 : 500);
 
-            const newToken = await getAccessToken(true);
+        const message = error.response
+            ? error.response.data
+            : error.message;
 
-            const retryResponse = await axios.post(
-                url,
-                null,
-                {
-                    params: {
-                        scheme: "EPSREG",
-                        sourceType: "RAPDRP"
-                    },
-                    headers: {
-                        Authorization: `Bearer ${newToken}`
-                    }
-                }
-            );
+        console.error("EVENT TRIGGER FAILED:", {
+            eventId,
+            url,
+            status,
+            code: error.code,
+            message
+        });
 
-            // return retryResponse.data;
-            return {
-                success: true,
-                status: response.status,     // 200
-                message: response.data
-            };
-        }
-
-        console.error(
-            "❌ Trigger API failed:",
-            error.response.status,
-            error.response.data || error.message
-        );
-        // throw error;
         return {
             success: false,
-            status: 500,     // 200
-            message: error.message
+            status,
+            message,
+            timeout: status === 408
         };
     }
 }
 
 module.exports = {
-    getAccessToken, triggerEvent
-}
+    getAccessToken,
+    triggerEvent
+};

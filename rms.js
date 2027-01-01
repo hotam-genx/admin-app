@@ -7,60 +7,71 @@ const logger = new Logger({
     dailyRotate: true,
 });
 
+
 async function callExternalApi(payload, log) {
-    let url;
-    if (log.discom.toUpperCase() == 'DVVNL') {
-        url = env.DVVNL;
+
+    const discom = (log.discom || "").toUpperCase();
+
+    const urls = {
+        DVVNL: env.DVVNL,
+        MVVNL: env.MVVNL,
+        PVVNL: env.PVVNL,
+        PUVVNL: env.PUVVNL,
+        KESCO: env.KESCO
+    };
+
+    const url = urls[discom];
+
+    if (!url) {
+        return {
+            ResCode: "-1",
+            ResMsg: `Invalid DISCOM or URL: ${discom}`,
+            timeout: false
+        };
     }
-    if (log.discom.toUpperCase() == 'MVVNL') {
-        url = env.MVVNL;
-    }
-    if (log.discom.toUpperCase() == 'PVVNL') {
-        url = env.PVVNL;
-    }
-    if (log.discom.toUpperCase() == 'PUVVNL') {
-        url = env.PUVVNL;
-    }
-    if (log.discom.toUpperCase() == 'KESCO') {
-        url = env.KESCO;
-    }
+
     const auth = {
         username: env.RMS_USER,
         password: env.RMS_PWD
     };
 
     try {
+
         const resp = await axios.post(url, payload, {
             auth,
             timeout: 60000
         });
-        logger.info(`URL: ${url}, payload: ${JSON.stringify(payload)}, response: ${JSON.stringify(resp.data)}`)
-        return resp.data;
-    } catch (err) {
-        if (
-            err.code === "ECONNABORTED" ||
-            err.code === "ETIMEDOUT"
-        ) {
-            logger.error(
-                `RMS API TIMEOUT | DISCOM: ${discom} | URL: ${url} | AccountId: ${log.accountId}`
-            );
 
-            return {
-                ResMsg: "RMS API timeout",
-                timeout: true,
-                retry: true
-            };
-        }
-
-        logger.error(
-            `RMS API ERROR | DISCOM: ${discom} | AccountId: ${log.accountId} | Error: ${err.message}`
+        logger.info(
+            `URL: ${url}, payload: ${JSON.stringify(payload)}, response: ${JSON.stringify(resp.data)}`
         );
 
+        return resp.data;
+
+    } catch (err) {
+
+        const isTimeout =
+            err.code === "ECONNABORTED" ||
+            err.code === "ETIMEDOUT";
+
+        logger.error("RMS API FAILED: " + JSON.stringify({
+            discom,
+            url,
+            accountId: log.accountId,
+            code: err.code,
+            status: err.response ? err.response.status : null,
+            message: err.message,
+            response: err.response ? err.response.data : null
+        }));
+
         return {
-            ResMsg: err.message,
-            timeout: false
+            ResCode: "-1",
+            ResMsg: err.response
+                ? JSON.stringify(err.response.data)
+                : err.message,
+            timeout: isTimeout,
+            retry: true
         };
-        // return { ResMsg: err.message };
     }
 }
 
